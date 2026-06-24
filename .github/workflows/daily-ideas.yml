@@ -1,0 +1,68 @@
+name: Daily Ideas
+
+# 每天早晚各产出 2~3 条新 idea 并提交。
+#
+# ⚠️ 三点须知：
+#  1) GitHub Actions 的 cron 用 UTC。下面按「中国标准时间 UTC+8」换算：
+#       09:00 CST -> 01:00 UTC -> "0 1 * * *"
+#       21:00 CST -> 13:00 UTC -> "0 13 * * *"
+#     换时区请自行调整。
+#  2) schedule 触发器只在「默认分支」上生效，记得把本文件合并到 main。
+#  3) 需在仓库 Settings → Secrets 添加 ANTHROPIC_API_KEY。
+
+on:
+  schedule:
+    - cron: "0 1 * * *"   # 09:00 CST 早场
+    - cron: "0 13 * * *"  # 21:00 CST 晚场
+  workflow_dispatch:       # 也可在 Actions 页手动触发
+    inputs:
+      focus:
+        description: "本次聚焦主题（留空用默认 VR×LLM）"
+        required: false
+      count:
+        description: "生成条数"
+        required: false
+        default: "2"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-ideas
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: 判断早/晚场（按 UTC 小时；UTC+8 下 01:00→早, 13:00→晚）
+        id: sess
+        run: |
+          HOUR=$(date -u +%H)
+          if [ "$HOUR" -lt 12 ]; then echo "label=早" >> "$GITHUB_OUTPUT"; else echo "label=晚" >> "$GITHUB_OUTPUT"; fi
+
+      - name: 生成 idea
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          IDEAS_SESSION: ${{ steps.sess.outputs.label }}
+          IDEAS_FOCUS: ${{ github.event.inputs.focus }}
+          IDEAS_COUNT: ${{ github.event.inputs.count || '2' }}
+        run: python scripts/generate_ideas.py
+
+      - name: 提交并推送
+        run: |
+          git config user.name "ideas-bot"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add ideas/
+          if git diff --cached --quiet; then
+            echo "没有新增内容，跳过提交。"
+          else
+            git commit -m "ideas: 每日灵感 $(date -u +%F) ${{ steps.sess.outputs.label }}场"
+            git push
+          fi
